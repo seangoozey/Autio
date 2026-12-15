@@ -11,8 +11,8 @@ public class RecorderSmokeTest extends Instrumentation {
     private boolean longAudio;
     private boolean media;
     private boolean reliability;
-    private boolean processing, host, hostSession;
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); hostSession=arguments!=null&&"true".equals(arguments.getString("hostSession")); host=arguments!=null&&"true".equals(arguments.getString("host")); longAudio = arguments != null && "true".equals(arguments.getString("longAudio")); reliability=arguments!=null&&"true".equals(arguments.getString("reliability")); media=arguments!=null&&"true".equals(arguments.getString("media")); processing=arguments!=null&&"true".equals(arguments.getString("processing")); start(); }
+    private boolean processing;
+    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); longAudio = arguments != null && "true".equals(arguments.getString("longAudio")); reliability=arguments!=null&&"true".equals(arguments.getString("reliability")); media=arguments!=null&&"true".equals(arguments.getString("media")); processing=arguments!=null&&"true".equals(arguments.getString("processing")); start(); }
     private void require(boolean value, String message) { if (!value) throw new AssertionError(message); }
     private void command(String action) {
         Context ctx = getTargetContext();
@@ -26,8 +26,6 @@ public class RecorderSmokeTest extends Instrumentation {
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
-            if(hostSession) { HostSessionSmokeTest.run(this,result); finish(Activity.RESULT_OK,result); return; }
-            if(host) { HostCaptureSmokeTest.run(this,result); finish(Activity.RESULT_OK,result); return; }
             if(processing) { ProcessingSmokeTest.run(this,result); finish(Activity.RESULT_OK,result); return; }
             if(longAudio) { verifyHour(result); finish(Activity.RESULT_OK,result); return; }
             if(reliability) { ReliabilitySmokeTest.run(this,result); finish(Activity.RESULT_OK,result); return; }
@@ -43,6 +41,18 @@ public class RecorderSmokeTest extends Instrumentation {
             require(RecorderService.recordedMs == first, "Pause appended audio");
             command("RESUME"); await("Recording"); SystemClock.sleep(700);
             AudioManager manager = ctx.getSystemService(AudioManager.class);
+            AudioFocusRequest notification = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+                .setOnAudioFocusChangeListener(change -> {}, new Handler(Looper.getMainLooper())).build();
+            require(manager.requestAudioFocus(notification) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED, "Could not simulate notification");
+            try {
+                long beforeNotification = RecorderService.recordedMs;
+                SystemClock.sleep(600);
+                require(RecorderService.state.equals("Recording") && RecorderService.recordedMs > beforeNotification,
+                    "Notification focus interrupted recording");
+            } finally {
+                manager.abandonAudioFocusRequest(notification);
+            }
             AudioFocusRequest interrupt = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
                 .setOnAudioFocusChangeListener(change -> {}, new Handler(Looper.getMainLooper())).build();

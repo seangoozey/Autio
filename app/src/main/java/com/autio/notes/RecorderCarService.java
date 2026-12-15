@@ -35,7 +35,7 @@ public class RecorderCarService extends CarAppService {
         boolean playbackRequested;
         String connectionError;
         @Override public Screen onCreateScreen(Intent intent) {
-            HostMicrophone.attach(this,getCarContext());
+            Diagnostics.log(getCarContext(), "Dedicated Android Auto screen created");
             screen=new RecorderScreen(this);
             getLifecycle().addObserver(this);
             playbackRequested=isPlayback(intent);
@@ -59,7 +59,7 @@ public class RecorderCarService extends CarAppService {
             ScreenManager screens=getCarContext().getCarService(ScreenManager.class);
             if(!(screens.getTop() instanceof PlaybackScreen)) screens.push(new PlaybackScreen(this));
         }
-        @Override public void onDestroy(LifecycleOwner owner) { if(HostMicrophone.detach(this)) { if(RecorderService.hasNote&&!RecorderService.saving&&"Android Auto host microphone".equals(RecorderService.inputSource)) getCarContext().startService(new Intent(getCarContext(),RecorderService.class).setAction("HOST_DISCONNECTED")); } if(browser!=null) browser.disconnect(); controller=null; }
+        @Override public void onDestroy(LifecycleOwner owner) { Diagnostics.log(getCarContext(), "Android Auto session destroyed"); if(browser!=null) browser.disconnect(); controller=null; }
     }
     /** Explicit controls avoid dependence on the developer host's playback-template lookup. */
     static class PlaybackScreen extends Screen implements DefaultLifecycleObserver {
@@ -95,16 +95,15 @@ public class RecorderCarService extends CarAppService {
         boolean visible;
         final Runnable refresh=new Runnable() { @Override public void run() {
             CharSequence error=session.controller==null||session.controller.getPlaybackState()==null?null:session.controller.getPlaybackState().getErrorMessage();
-            String key=RecorderService.state+"/"+RecorderService.detail+"/"+RecorderService.hasNote+"/"+RecorderService.saving+"/"+(RecorderService.recordedMs/1000)+"/"+(int)(RecorderService.db/6)+"/"+session.connectionError+"/"+error;
+            String key=RecorderService.state+"/"+RecorderService.detail+"/"+RecorderService.hasNote+"/"+RecorderService.saving+"/"+(RecorderService.recordedMs/1000)+"/"+(int)(RecorderService.db/6)+"/"+RecorderService.inputSource+"/"+session.connectionError+"/"+error;
             if(!key.equals(rendered)) { rendered=key; invalidate(); }
             if(visible) handler.postDelayed(this,1000);
         }};
         RecorderScreen(RecorderSession session) { super(session.getCarContext()); this.session=session; getLifecycle().addObserver(this); }
-        @Override public void onStart(LifecycleOwner owner) { HostMicrophone.attach(session,getCarContext()); visible=true; handler.post(refresh); }
+        @Override public void onStart(LifecycleOwner owner) { visible=true; handler.post(refresh); }
         @Override public void onStop(LifecycleOwner owner) { visible=false; handler.removeCallbacks(refresh); }
         void command(String action) {
-            // The screen handling the tap is authoritative, including after host reconnection.
-            HostMicrophone.attach(session,getCarContext());
+            Diagnostics.log(getCarContext(), "Dedicated car control: " + action);
             if(session.controller!=null) session.controller.getTransportControls().sendCustomAction(action,null);
         }
         @Override public Template onGetTemplate() {
@@ -120,7 +119,7 @@ public class RecorderCarService extends CarAppService {
             if(detail==null) detail=RecorderService.detail;
             Pane.Builder pane=new Pane.Builder().addRow(new Row.Builder().setTitle(title).addText(detail).build());
             if(note||saving) pane.addRow(new Row.Builder().setTitle(Ui.time(RecorderService.recordedMs))
-                .addText(recording?String.format(Locale.US,"Input %.0f dBFS · %s",RecorderService.db,RecorderService.inputSource):saving?RecorderService.detail:"Resume continues this same note").build());
+                .addText(recording?String.format(Locale.US,"%s · %.0f dBFS",RecorderService.inputSource,RecorderService.db):saving?RecorderService.detail:"Resume continues this same note").build());
             else pane.addRow(new Row.Builder().setTitle("Audio notes").addText("Record a new note, or open Saved notes above").build());
             if(!saving&&session.controller!=null) {
                 pane.addAction(new Action.Builder().setTitle(!note?"Record":recording?"Pause":"Resume").setIcon(icon(getCarContext(),!note?R.drawable.ic_record:recording?R.drawable.ic_pause:R.drawable.ic_resume))

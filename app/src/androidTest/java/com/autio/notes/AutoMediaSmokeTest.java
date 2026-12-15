@@ -68,6 +68,10 @@ final class AutoMediaSmokeTest {
             require(controller.getMetadata().getString(MediaMetadataCompat.METADATA_KEY_ARTIST).contains("dBFS"),"Car input-level metadata missing");
             controller.getTransportControls().sendCustomAction(AutoMediaService.PAUSE,null);
             await(()->"Paused".equals(RecorderService.state),"Custom Pause failed");
+            await(() -> controller.getPlaybackState().getState() == PlaybackStateCompat.STATE_BUFFERING,
+                "Paused recording did not publish buffering state");
+            require(controller.getPlaybackState().getCustomActions().stream()
+                .anyMatch(action -> AutoMediaService.RESUME.equals(action.getAction())), "Paused recording lost Resume");
             long paused=RecorderService.recordedMs;
             controller.getTransportControls().play(); SystemClock.sleep(700);
             require("Paused".equals(RecorderService.state)&&RecorderService.recordedMs==paused,"Automatic Play resumed microphone");
@@ -76,7 +80,11 @@ final class AutoMediaSmokeTest {
             controller.getTransportControls().pause(); await(()->"Paused".equals(RecorderService.state),"System media Pause did not pause recording");
             controller.getTransportControls().stop(); await(()->!RecorderService.hasNote&&!RecorderService.saving,"System Stop did not save");
             require(RecorderService.carArmed,"Saving ended the car session unexpectedly"); ownNote=false;
-            String noteId=catalog.get().get(0).getMediaId();
+            // A freshly saved smoke-test note can be shorter than the seek target.
+            String noteId = java.util.Arrays.stream(NoteStorage.library(ctx))
+                .filter(note -> note.duration(ctx) >= 2000)
+                .findFirst().orElseThrow(() -> new AssertionError("Seek test needs a note at least two seconds long"))
+                .getName();
             controller.getTransportControls().playFromMediaId(noteId,null);
             await(()->controller.getPlaybackState().getState()==PlaybackStateCompat.STATE_PLAYING,"Saved-note playback failed");
             controller.getTransportControls().pause(); await(()->controller.getPlaybackState().getState()==PlaybackStateCompat.STATE_PAUSED,"Playback Pause failed");

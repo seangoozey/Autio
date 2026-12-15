@@ -29,8 +29,15 @@ public class ProcessingActivity extends Activity {
         Ui.gap(root,12); root.addView(Ui.text(this,"Changes apply when you start or resume recording. Compare short recordings with the same microphone position and speaking volume.",15,Ui.MUTED));
         Ui.gap(root,20);
         path=Ui.button(this,"",null,Ui.TEXT,Ui.SURFACE,Ui.LINE); root.addView(path);
-        path.setOnClickListener(v->new AlertDialog.Builder(this).setTitle("Capture path").setSingleChoiceItems(new String[]{"Phone / Bluetooth (existing)","Android Auto host (experimental)"},CaptureProcessing.prefs(this).getBoolean("host_capture",false)?1:0,(dialog,which)->{ CaptureProcessing.prefs(this).edit().putBoolean("host_capture",which==1).apply(); updateLabels(); dialog.dismiss(); }).setNegativeButton("Close",null).show());
-        Ui.gap(root,12); root.addView(Ui.text(this,"Host capture requires Autio open in Android Auto. Audio streams to this phone and saves normally. If access ends, the note pauses. Phone source and effect controls apply only to Phone / Bluetooth.",14,Ui.MUTED));
+        path.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Capture path")
+            .setSingleChoiceItems(new String[]{"Automatic", "Bluetooth hands-free only"},
+                CaptureProcessing.prefs(this).getBoolean("bluetooth_capture", false) ? 1 : 0, (dialog, which) -> {
+                    CaptureProcessing.prefs(this).edit().remove("host_capture").putBoolean("bluetooth_capture", which == 1).apply();
+                    updateLabels();
+                    dialog.dismiss();
+                }).setNegativeButton("Close", null).show());
+        Ui.gap(root,12);
+        root.addView(Ui.text(this,"Automatic selects hands-free when available and uses the phone mic otherwise. The input is selected when you start or resume.",14,Ui.MUTED));
         Ui.gap(root,16);
         source=Ui.button(this,"",null,Ui.TEXT,Ui.SURFACE,Ui.LINE); root.addView(source); source.setOnClickListener(v->chooseSource());
         Ui.gap(root,12); root.addView(Ui.text(this,"Microphone is the original capture mode. Voice recognition favors speech capture. Voice communication requests a call-oriented path. Unprocessed requests minimal processing when supported. Changing the source may also change the microphone route.",14,Ui.MUTED));
@@ -46,19 +53,18 @@ public class ProcessingActivity extends Activity {
         Ui.gap(root,16); root.addView(Ui.text(this,"These controls affect Autio's Android capture session. Processing inside the Binize or Bluetooth link may remain active even when an Android effect reports Off.",14,Ui.AMBER));
         Ui.gap(root,20);
         Button reset=Ui.button(this,"Restore defaults",null,Ui.MINT,Ui.BG,Ui.LINE); root.addView(reset);
-        reset.setOnClickListener(v->{ CaptureProcessing.prefs(this).edit().remove("host_capture").remove("source").remove("agc").remove("ns").remove("aec").apply(); updateLabels(); });
+        reset.setOnClickListener(v->{ CaptureProcessing.prefs(this).edit().remove("host_capture").remove("bluetooth_capture").remove("source").remove("agc").remove("ns").remove("aec").apply(); updateLabels(); });
         Ui.gap(root,24); session=Ui.text(this,"",14,Ui.TEXT); session.setTextIsSelectable(true); root.addView(session);
         ScrollView scroll=new ScrollView(this); scroll.addView(root); Ui.install(this,scroll); updateLabels();
     }
     private void updateLabels() {
-        boolean host=CaptureProcessing.prefs(this).getBoolean("host_capture",false);
-        path.setText("Capture path\n"+(host?"Android Auto host (experimental)":"Phone / Bluetooth"));
-        Ui.enabled(source,!host);
+        path.setText("Capture path\n" + (CaptureProcessing.prefs(this).getBoolean("bluetooth_capture", false)
+            ? "Bluetooth hands-free only" : "Automatic"));
         source.setText("Audio source\n"+CaptureProcessing.sourceName(CaptureProcessing.selectedSource(this)));
         for(int i=0;i<effects.length;i++) {
             boolean available=CaptureProcessing.available(i);
             effects[i].setText(CaptureProcessing.EFFECT_NAMES[i]+"\n"+CaptureProcessing.MODES[CaptureProcessing.mode(CaptureProcessing.prefs(this),CaptureProcessing.EFFECT_KEYS[i])]+(available?"":" · unavailable on this device"));
-            Ui.enabled(effects[i],available&&!host);
+            Ui.enabled(effects[i],available);
         }
     }
     private void chooseSource() {

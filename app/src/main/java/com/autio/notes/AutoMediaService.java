@@ -102,6 +102,7 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
     }
     private void recordCommand(String command) {
         error=null;
+        Diagnostics.log(this, "Car media command " + command);
         if(("START".equals(command)||"RESUME".equals(command))&&checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) {
             error="Open Autio on your phone and allow microphone access first."; update(); return;
         }
@@ -113,6 +114,7 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
                 if(RecorderService.carArmed) startService(intent); else startForegroundService(intent);
             } else startService(intent);
         } catch(RuntimeException e) {
+            Diagnostics.log(this, "Car recording command failed");
             startingRecord=false; needsArming=true;
             error="Android requires phone setup. Enable recording under Autio → Settings → Android Auto controls, then tap Record again.";
             android.util.Log.w("AutioAuto","Recording command denied",e);
@@ -180,13 +182,14 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
         if(needsArming&&RecorderService.carArmed) { needsArming=false; error=null; }
         if(startingRecord&&RecorderService.hasNote) { startingRecord=false; needsArming=false; error=null; }
         if(startingRecord&&SystemClock.elapsedRealtime()-startRequestedAt>300&&"Error".equals(RecorderService.state)) {
+            Diagnostics.log(this, "Car recording command failed");
             startingRecord=false; needsArming=true;
             error="Android requires phone setup. Enable recording under Autio → Settings → Android Auto controls, then tap Record again.";
         }
         boolean note=RecorderService.hasNote,saving=RecorderService.saving,recording=note&&"Recording".equals(RecorderService.state);
         long position=note||saving?RecorderService.recordedMs:prepared&&player!=null?player.getCurrentPosition():0;
         boolean playing=prepared&&player!=null&&player.isPlaying();
-        String key=note+"/"+saving+"/"+recording+"/"+RecorderService.state+"/"+(position/1000)+"/"+(int)(RecorderService.db/6)+"/"+playing+"/"+loading+"/"+selected+"/"+error;
+        String key=note+"/"+saving+"/"+recording+"/"+RecorderService.state+"/"+(position/1000)+"/"+(int)(RecorderService.db/6)+"/"+playing+"/"+loading+"/"+selected+"/"+RecorderService.inputSource+"/"+error;
         if(!key.equals(rendered)) {
             rendered=key;
             PlaybackStateCompat.Builder state=new PlaybackStateCompat.Builder();
@@ -194,7 +197,7 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
             if(note||saving) {
                 if(recording) actions|=PlaybackStateCompat.ACTION_PAUSE;
                 if(!saving) {
-                    if(!recording) state.addCustomAction(RESUME,"Resume note",R.drawable.ic_resume);
+                    if(!recording) state.addCustomAction(RESUME,"Resume recording",R.drawable.ic_record);
                     state.addCustomAction(SAVE,"Stop and save note",R.drawable.ic_stop);
                 }
             } else {
@@ -202,13 +205,20 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
                 if(prepared) actions|=PlaybackStateCompat.ACTION_SKIP_TO_NEXT|PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS;
                 state.addCustomAction(RECORD,"Record",R.drawable.ic_record);
             }
-            int status=error!=null?PlaybackStateCompat.STATE_ERROR:loading||saving?PlaybackStateCompat.STATE_BUFFERING:recording||playing?PlaybackStateCompat.STATE_PLAYING:note||prepared?PlaybackStateCompat.STATE_PAUSED:PlaybackStateCompat.STATE_STOPPED;
+            // The car media host draws its own Play button for STATE_PAUSED.
+            // Keep the explicit resume action available while the note is paused.
+            int status;
+            if (error != null) status = PlaybackStateCompat.STATE_ERROR;
+            else if (loading || saving || (note && !recording)) status = PlaybackStateCompat.STATE_BUFFERING;
+            else if (recording || playing) status = PlaybackStateCompat.STATE_PLAYING;
+            else if (prepared) status = PlaybackStateCompat.STATE_PAUSED;
+            else status = PlaybackStateCompat.STATE_STOPPED;
             state.setActions(actions).setState(status,position,recording||playing?1f:0f,SystemClock.elapsedRealtime());
             if(error!=null) state.setErrorMessage(error);
             session.setPlaybackState(state.build());
             MediaMetadataCompat.Builder metadata=new MediaMetadataCompat.Builder().putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART,artwork);
             if(note||saving) {
-                String description=saving?"Saving note":recording?meterText():RecorderService.detail;
+                String description=saving?"Saving note":recording?RecorderService.inputSource+" | "+meterText():RecorderService.detail;
                 metadata.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID,"active-note")
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION,-1)
                     .putString(MediaMetadataCompat.METADATA_KEY_TITLE,saving?"Saving audio note":recording?"Recording audio note":"Audio note paused")

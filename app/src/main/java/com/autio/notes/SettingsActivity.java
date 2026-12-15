@@ -17,6 +17,10 @@ public class SettingsActivity extends Activity {
         Ui.gap(root,12);
         Button delivery=Ui.button(this,"Note delivery",null,Ui.TEXT,Ui.SURFACE,Ui.LINE); root.addView(delivery); delivery.setOnClickListener(v->startActivity(new Intent(this,DeliveryActivity.class))); Ui.gap(root,12);
         Button car=Ui.button(this,"Android Auto controls",null,Ui.TEXT,Ui.SURFACE,Ui.LINE); root.addView(car); car.setOnClickListener(v->startActivity(new Intent(this,AutoSetupActivity.class)));
+        Ui.gap(root,12);
+        Button diagnostics=Ui.button(this,"Diagnostics",null,Ui.TEXT,Ui.SURFACE,Ui.LINE);
+        root.addView(diagnostics);
+        diagnostics.setOnClickListener(v->startActivity(new Intent(this,DiagnosticsActivity.class)));
         Ui.gap(root,24); root.addView(Ui.text(this,"The managed folder is your library. Private audio is retained only until delivery succeeds. Deleting or moving a delivered note out of that folder removes it from Autio's library. Existing Music/Autio copies from older versions are unchanged.",15,Ui.MUTED));
         ScrollView scroll=new ScrollView(this); scroll.addView(root); Ui.install(this,scroll);
     }

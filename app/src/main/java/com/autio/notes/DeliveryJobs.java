@@ -29,13 +29,13 @@ public class DeliveryJobs extends JobService {
             synchronized(NoteStorage.class) {
                 if(RecorderService.hasNote||RecorderService.saving) return false;
                 try { NoteStorage.recover(context); }
-                catch(Exception e) { status="Recovery pending: "+e.getMessage(); complete=false; }
+                catch(Exception e) { Diagnostics.error(context, "Recover note", e); status="Recovery pending: "+e.getMessage(); complete=false; }
             }
             for(File file:NoteStorage.notes(context)) {
                 if(Thread.currentThread().isInterrupted()) return false;
                 if(file.getName().endsWith(".aac")) { status="Recovery pending · original retained privately"; complete=false; continue; }
                 try { finishDelivery(context,file); }
-                catch(Exception e) { status="Saved privately · delivery pending: "+e.getMessage(); complete=false; }
+                catch(Exception e) { Diagnostics.error(context, "Retry note delivery", e); status="Saved privately · delivery pending: "+e.getMessage(); complete=false; }
             }
             if(complete) {
                 status=NoteDelivery.folder(context)==null?"Choose a managed folder in Settings":"Managed folder is up to date";

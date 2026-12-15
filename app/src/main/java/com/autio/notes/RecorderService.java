@@ -26,7 +26,7 @@ public class RecorderService extends Service {
     private AudioFocusRequest focus;
     private AudioRecord recorder;
     private CaptureProcessing processing;
-    private HostMicrophone host;
+    private BluetoothInput bluetooth;
     private long sessionSamples, nearFullScaleSamples;
     private Thread worker;
     private AacRecording wave;
@@ -44,6 +44,10 @@ public class RecorderService extends Service {
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener(change -> {
+                if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+                    Diagnostics.log(this, "Continuing capture during audio ducking");
+                    return;
+                }
                 if (change < 0 && running) pause("Paused by Android audio interruption — tap Resume when ready");
             }, main).build();
     }
@@ -66,10 +70,9 @@ public class RecorderService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? "" : intent.getAction();
         try {
+            Diagnostics.log(this, "Recorder command " + action + "; state=" + state);
             if (saving) return START_NOT_STICKY;
-            if("HOST_DISCONNECTED".equals(action)) {
-                if(host!=null) pause("Android Auto disconnected — reconnect and tap Resume");
-            } else if("ARM".equals(action)) {
+            if("ARM".equals(action)) {
                 if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) throw new IOException("Allow microphone access on the phone first");
                 carArmed=true;
                 if(!hasNote) { state="Ready"; detail="Car recording enabled · microphone starts only when you choose Record"; }
@@ -93,52 +96,59 @@ public class RecorderService extends Service {
             else if ("STOP".equals(action) && hasNote) finish();
             else if ("CANCEL".equals(action) && hasNote) cancel();
         } catch (Exception e) {
+            Diagnostics.error(this, "Recorder command " + action, e);
             pause("Recording error: " + e.getMessage());
             if (!hasNote) { carArmed=false; state="Error"; detail="Recorder could not start: "+e.getMessage(); stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); }
         }
         return START_NOT_STICKY;
     }
     private void resume() throws IOException {
-        if (running) return;
+        if (running || worker != null) return;
+        Diagnostics.log(this, "Opening input; audio mode=" + audio.getMode());
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) throw new IOException("Microphone permission is required");
-        if (audio.getMode() == AudioManager.MODE_IN_CALL || audio.getMode() == AudioManager.MODE_IN_COMMUNICATION) {
+        // Communication mode can be used by voice capture itself. Focus loss and
+        // recording silencing handle competing communication apps.
+        if (audio.getMode() == AudioManager.MODE_IN_CALL) {
             state = "Paused"; detail = "Call in progress — resume after the call"; notifyState(); return;
         }
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
             state = "Paused"; detail = "Audio is busy — tap Resume when ready"; notifyState(); return;
         }
         try {
-            if(CaptureProcessing.prefs(this).getBoolean("host_capture",false)) {
-                host=new HostMicrophone();
-                inputSource="Android Auto host microphone";
-                processingReport="Android Auto host capture · mono PCM 16 kHz → AAC 44.1 kHz\nPhone audio source and Android effect overrides do not apply. Host processing is controlled by the head unit and Android Auto.";
-            } else {
-                int requestedSource=CaptureProcessing.selectedSource(this);
-                if(requestedSource==MediaRecorder.AudioSource.UNPROCESSED&&!CaptureProcessing.supportsUnprocessed(this))
-                    throw new IOException("Unprocessed capture is unavailable. Choose another source in Settings.");
-                int size = Math.max(8192, AudioRecord.getMinBufferSize(AacRecording.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
-                recorder = new AudioRecord(requestedSource, AacRecording.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size);
-                if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Microphone could not initialize");
-                processing=new CaptureProcessing(this,recorder);
-                sessionSamples=0;
-                nearFullScaleSamples=0;
-                AudioRecord source = recorder;
-                captureCallback = new AudioManager.AudioRecordingCallback() {
-                    @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
-                        if (running && recorder == source && configs.stream().anyMatch(AudioRecordingConfiguration::isClientSilenced))
-                            pause("Paused — Android gave the microphone to another app");
+            boolean requireBluetooth = CaptureProcessing.prefs(this).getBoolean("bluetooth_capture", false);
+            bluetooth = BluetoothInput.open(this, audio, requireBluetooth);
+            int requestedSource=CaptureProcessing.selectedSource(this);
+            if(requestedSource==MediaRecorder.AudioSource.UNPROCESSED&&!CaptureProcessing.supportsUnprocessed(this))
+                throw new IOException("Unprocessed capture is unavailable. Choose another source in Settings.");
+            int size = Math.max(8192, AudioRecord.getMinBufferSize(AacRecording.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
+            recorder = new AudioRecord(requestedSource, AacRecording.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size);
+            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) throw new IOException("Microphone could not initialize");
+            if (bluetooth == null) {
+                for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_INPUTS)) {
+                    if (device.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) {
+                        if (!recorder.setPreferredDevice(device)) throw new IOException("Android rejected the phone microphone");
+                        break;
                     }
-                };
-                recorder.registerAudioRecordingCallback(getMainExecutor(), captureCallback);
-                recorder.startRecording();
-                if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Microphone could not start");
-                inputSource = "Detecting microphone";
-                updateProcessingReport();
+                }
             }
+            processing=new CaptureProcessing(this,recorder);
+            sessionSamples=0;
+            nearFullScaleSamples=0;
+            AudioRecord source = recorder;
+            captureCallback = new AudioManager.AudioRecordingCallback() {
+                @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                    if (running && recorder == source && configs.stream().anyMatch(AudioRecordingConfiguration::isClientSilenced))
+                        pause("Paused — Android gave the microphone to another app");
+                }
+            };
+            recorder.registerAudioRecordingCallback(getMainExecutor(), captureCallback);
+            recorder.startRecording();
+            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Microphone could not start");
+            inputSource = bluetooth == null ? "Detecting microphone" : "Connecting hands-free";
+            updateProcessingReport();
             running = true; state = "Recording"; detail = "Listening • " + inputSource; silenceSince = SystemClock.elapsedRealtime();
             worker = new Thread(this::capture, "Autio-capture"); worker.start(); notifyState();
         } catch (Exception e) {
-            if(host!=null) { try { host.stop(); } catch(RuntimeException ignored) {} }
             releaseRecorder(); audio.abandonAudioFocusRequest(focus);
             throw new IOException(e.getMessage(), e);
         }
@@ -149,9 +159,17 @@ public class RecorderService extends Service {
         long lastRouteCheck = 0;
         try {
             while (running) {
-                int count = host!=null ? host.read(samples) : recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
+                int count = recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
                 if (!running) break;
                 if (count < 0) throw new IOException("Microphone read failed (" + count + ")");
+                AudioDeviceInfo routed = bluetooth == null ? null : recorder.getRoutedDevice();
+                if (bluetooth != null && !bluetooth.accepts(routed)) {
+                    if (SystemClock.elapsedRealtime() - lastCheck > 4000 || bluetooth.verified) {
+                        Diagnostics.log(this, "Bluetooth input mismatch; actual type=" + (routed == null ? "none" : routed.getType()));
+                        throw new IOException("Bluetooth hands-free microphone is unavailable. Check that the stereo is connected for calls.");
+                    }
+                    continue;
+                }
                 if (count == 0) continue;
                 synchronized (lock) {
                     if (!running) break;
@@ -169,27 +187,29 @@ public class RecorderService extends Service {
                 db = Math.max(-90, 20 * Math.log10(Math.max(1, Math.sqrt(sum/count)) / 32768));
                 peak = Math.max(-90, 20 * Math.log10(Math.max(1, max) / 32768.0));
                 long now = SystemClock.elapsedRealtime();
-                if(now-lastRouteCheck>1000) { updateInputSource(); updateProcessingReport(); lastRouteCheck=now; }
+                if(now-lastRouteCheck>1000) { String previous=inputSource; updateInputSource();
+                    if (!previous.equals(inputSource)) Diagnostics.log(this, "Actual recording input: " + inputSource); updateProcessingReport(); lastRouteCheck=now; }
                 if (db > -55) silenceSince = now;
                 detail = now - silenceSince > 5000 ? "Very low input — check microphone" : peak > -0.5 ? "Clipping — speak more softly" : "Listening • " + inputSource;
-                if (audio.getMode() == AudioManager.MODE_IN_CALL || audio.getMode() == AudioManager.MODE_IN_COMMUNICATION) {
+                if (audio.getMode() == AudioManager.MODE_IN_CALL) {
                     main.post(() -> pause("Paused for a call — tap Resume when ready")); break;
                 }
                 if (now - lastCheck > 2000) { if(getFilesDir().getUsableSpace()<16L*1024*1024) { main.post(()->pause("Storage nearly full — stop and save this note")); break; } synchronized(lock) { wave.checkpoint(); } lastCheck = now; }
             }
         } catch (Exception e) {
             Thread failed=Thread.currentThread();
+            if (running) Diagnostics.error(this, "Capture", e);
             if(running) main.post(() -> { if(running&&worker==failed) pause("Paused: " + e.getMessage()); });
         }
     }
     private void updateInputSource() {
-        if(host!=null) return;
         try {
             AudioDeviceInfo device=recorder.getRoutedDevice();
             if(device==null) { inputSource="Input source unavailable"; return; }
             switch(device.getType()) {
                 case AudioDeviceInfo.TYPE_BUILTIN_MIC: inputSource="Built-in microphone"; break;
-                case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: inputSource="Bluetooth microphone"; break;
+                case AudioDeviceInfo.TYPE_BLE_HEADSET:
+                case AudioDeviceInfo.TYPE_BLUETOOTH_SCO: inputSource="Bluetooth hands-free"; break;
                 case AudioDeviceInfo.TYPE_WIRED_HEADSET: inputSource="Wired headset microphone"; break;
                 case AudioDeviceInfo.TYPE_USB_DEVICE:
                 case AudioDeviceInfo.TYPE_USB_HEADSET: inputSource="USB microphone"; break;
@@ -198,14 +218,15 @@ public class RecorderService extends Service {
         } catch(RuntimeException ignored) { inputSource="Input source unavailable"; }
     }
     private void releaseRecorder() {
-        if(host!=null) { CaptureProcessing.prefs(this).edit().putString("last_report",processingReport).apply(); host=null; }
         if (recorder != null) {
             updateProcessingReport();
             CaptureProcessing.prefs(this).edit().putString("last_report",processingReport).apply();
+            Diagnostics.log(this, processingReport);
             if(processing!=null) { processing.close(); processing=null; }
             if (captureCallback != null) recorder.unregisterAudioRecordingCallback(captureCallback);
             recorder.release(); recorder = null;
         }
+        if (bluetooth != null) { bluetooth.close(); bluetooth = null; }
     }
     private void updateProcessingReport() {
         if(processing!=null&&recorder!=null) {
@@ -213,8 +234,8 @@ public class RecorderService extends Service {
         }
     }
     private void pause(String reason) {
+        Diagnostics.log(this, reason + "; capturedMs=" + recordedMs + "; input=" + inputSource);
         running = false;
-        if(host!=null) { try { host.stop(); } catch(RuntimeException ignored) {} }
         if (recorder != null) { try { recorder.stop(); } catch (IllegalStateException ignored) {} }
         if (worker != null) {
             try { worker.join(2000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
@@ -262,7 +283,7 @@ public class RecorderService extends Service {
         new Thread(() -> {
             boolean finalized=false;
             try { saveNote(); finalized=true; }
-            catch (Exception e) { detail = "Recovery needed · audio retained privately: " + e.getMessage(); }
+            catch (Exception e) { Diagnostics.error(this, "Finalize note", e); detail = "Recovery needed · audio retained privately: " + e.getMessage(); }
             final boolean saved=finalized;
             main.post(() -> {
                 saving = false; hasNote = false; state = saved?"Saved":"Recovery needed";
@@ -280,8 +301,8 @@ public class RecorderService extends Service {
         getSharedPreferences("durations", 0).edit().putLong(compressed.getName(), recordedMs).apply();
         saved.delete(); // Discard recoverable AAC staging only after a finalized M4A exists.
         saved = compressed;
-        try { detail=DeliveryJobs.finishDelivery(this,saved); }
-        catch(Exception e) { detail="Saved privately · delivery pending: "+e.getMessage(); DeliveryJobs.schedule(this); }
+        try { detail=DeliveryJobs.finishDelivery(this,saved); Diagnostics.log(this, detail); }
+        catch(Exception e) { Diagnostics.error(this, "Note delivery", e); detail="Saved privately · delivery pending: "+e.getMessage(); DeliveryJobs.schedule(this); }
 
     }
     @Override public void onDestroy() {
