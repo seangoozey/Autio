@@ -48,6 +48,18 @@ final class BluetoothInput {
         }
     }
 
+    static String readyStatus(Context context) {
+        boolean required = CaptureProcessing.prefs(context).getBoolean("bluetooth_capture", false);
+        if (Build.VERSION.SDK_INT >= 31) {
+            AudioManager audio = context.getSystemService(AudioManager.class);
+            long devices = audio.getAvailableCommunicationDevices().stream()
+                .filter(BluetoothInput::isHandsFree).count();
+            if (devices == 1) return "Hands-free available";
+            if (devices > 1) return "Multiple hands-free devices";
+        }
+        return required ? "Hands-free unavailable" : "Phone mic";
+    }
+
     private static boolean isHandsFree(AudioDeviceInfo device) {
         return device.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
             || device.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET;

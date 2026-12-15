@@ -11,8 +11,8 @@ android {
         applicationId = "com.autio.notes"
         minSdk = 29
         targetSdk = 37
-        versionCode = 14
-        versionName = "0.14-automatic-routing"
+        versionCode = 15
+        versionName = "0.15-ready-and-delivery"
         testInstrumentationRunner = "com.autio.notes.RecorderSmokeTest"
     }
     compileOptions {

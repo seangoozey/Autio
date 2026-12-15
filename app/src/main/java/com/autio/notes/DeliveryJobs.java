@@ -13,6 +13,16 @@ public class DeliveryJobs extends JobService {
     static final int JOB=7101;
     static final AtomicBoolean running=new AtomicBoolean();
     static volatile String status="";
+    static boolean hasPendingDelivery(Context context) {
+        String folder = NoteDelivery.folder(context);
+        SharedPreferences receipts = context.getSharedPreferences("delivered", 0);
+        for (File file : NoteStorage.notes(context)) {
+            if (file.getName().endsWith(".aac")) continue;
+            if (folder == null || !receipts.getBoolean(folder + "/" + file.getName(), false)) return true;
+        }
+        return false;
+    }
+
     static void schedule(Context context) {
         JobScheduler scheduler=context.getSystemService(JobScheduler.class);
         if(scheduler.getPendingJob(JOB)==null) scheduler.schedule(new JobInfo.Builder(JOB,new ComponentName(context,DeliveryJobs.class))

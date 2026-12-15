@@ -189,7 +189,8 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
         boolean note=RecorderService.hasNote,saving=RecorderService.saving,recording=note&&"Recording".equals(RecorderService.state);
         long position=note||saving?RecorderService.recordedMs:prepared&&player!=null?player.getCurrentPosition():0;
         boolean playing=prepared&&player!=null&&player.isPlaying();
-        String key=note+"/"+saving+"/"+recording+"/"+RecorderService.state+"/"+(position/1000)+"/"+(int)(RecorderService.db/6)+"/"+playing+"/"+loading+"/"+selected+"/"+RecorderService.inputSource+"/"+error;
+        String readyMic = !note && !saving && !prepared ? BluetoothInput.readyStatus(this) : "";
+        String key=readyMic+"/"+note+"/"+saving+"/"+recording+"/"+RecorderService.state+"/"+(position/1000)+"/"+(int)(RecorderService.db/6)+"/"+playing+"/"+loading+"/"+selected+"/"+RecorderService.inputSource+"/"+error;
         if(!key.equals(rendered)) {
             rendered=key;
             PlaybackStateCompat.Builder state=new PlaybackStateCompat.Builder();
@@ -229,7 +230,7 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
                 metadata.putString(MediaMetadataCompat.METADATA_KEY_TITLE,selected==null?"Autio Notes":title(selected))
                     .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,prepared?title(selected):"Ready to record")
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST,"Autio Notes")
-                    .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,error==null?(prepared?"Autio Notes":"Tap the ring-and-dot Record button beside Play"):error);
+                    .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,error==null?(prepared?"Autio Notes":readyMic):error);
                 if(selected!=null) metadata.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID,selected.getName()).putLong(MediaMetadataCompat.METADATA_KEY_DURATION,selected.duration(this));
             }
             session.setMetadata(metadata.build());

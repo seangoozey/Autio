@@ -95,7 +95,7 @@ public class RecorderCarService extends CarAppService {
         boolean visible;
         final Runnable refresh=new Runnable() { @Override public void run() {
             CharSequence error=session.controller==null||session.controller.getPlaybackState()==null?null:session.controller.getPlaybackState().getErrorMessage();
-            String key=RecorderService.state+"/"+RecorderService.detail+"/"+RecorderService.hasNote+"/"+RecorderService.saving+"/"+(RecorderService.recordedMs/1000)+"/"+(int)(RecorderService.db/6)+"/"+RecorderService.inputSource+"/"+session.connectionError+"/"+error;
+            String key=RecorderService.state+"/"+RecorderService.detail+"/"+RecorderService.hasNote+"/"+RecorderService.saving+"/"+(RecorderService.recordedMs/1000)+"/"+(int)(RecorderService.db/6)+"/"+RecorderService.inputSource+"/"+BluetoothInput.readyStatus(getCarContext())+"/"+session.connectionError+"/"+error;
             if(!key.equals(rendered)) { rendered=key; invalidate(); }
             if(visible) handler.postDelayed(this,1000);
         }};
@@ -120,7 +120,7 @@ public class RecorderCarService extends CarAppService {
             Pane.Builder pane=new Pane.Builder().addRow(new Row.Builder().setTitle(title).addText(detail).build());
             if(note||saving) pane.addRow(new Row.Builder().setTitle(Ui.time(RecorderService.recordedMs))
                 .addText(recording?String.format(Locale.US,"%s · %.0f dBFS",RecorderService.inputSource,RecorderService.db):saving?RecorderService.detail:"Resume continues this same note").build());
-            else pane.addRow(new Row.Builder().setTitle("Audio notes").addText("Record a new note, or open Saved notes above").build());
+            else pane.addRow(new Row.Builder().setTitle("Microphone").addText(BluetoothInput.readyStatus(getCarContext())).build());
             if(!saving&&session.controller!=null) {
                 pane.addAction(new Action.Builder().setTitle(!note?"Record":recording?"Pause":"Resume").setIcon(icon(getCarContext(),!note?R.drawable.ic_record:recording?R.drawable.ic_pause:R.drawable.ic_resume))
                     .setFlags(Action.FLAG_PRIMARY).setBackgroundColor(!note?CarColor.RED:CarColor.BLUE)
