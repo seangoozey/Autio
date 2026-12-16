@@ -48,6 +48,8 @@ public class RecorderService extends Service {
                     Diagnostics.log(this, "Continuing capture during audio ducking");
                     return;
                 }
+                Diagnostics.log(this, "Recorder audio focus change=" + change
+                    + ", mode=" + audio.getMode() + ", input=" + inputSource);
                 if (change < 0 && running) pause("Paused by Android audio interruption — tap Resume when ready");
             }, main).build();
     }
@@ -111,12 +113,19 @@ public class RecorderService extends Service {
         if (audio.getMode() == AudioManager.MODE_IN_CALL) {
             state = "Paused"; detail = "Call in progress — resume after the call"; notifyState(); return;
         }
-        if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-            state = "Paused"; detail = "Audio is busy — tap Resume when ready"; notifyState(); return;
-        }
         try {
             boolean requireBluetooth = CaptureProcessing.prefs(this).getBoolean("bluetooth_capture", false);
             bluetooth = BluetoothInput.open(this, audio, requireBluetooth);
+            // Bluetooth setup changes communication mode. Request capture focus after that change.
+            int focusResult = audio.requestAudioFocus(focus);
+            Diagnostics.log(this, "Recorder focus request result=" + focusResult + ", mode=" + audio.getMode());
+            if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                releaseRecorder();
+                state = "Paused";
+                detail = "Audio is busy — tap Resume when ready";
+                notifyState();
+                return;
+            }
             int requestedSource=CaptureProcessing.selectedSource(this);
             if(requestedSource==MediaRecorder.AudioSource.UNPROCESSED&&!CaptureProcessing.supportsUnprocessed(this))
                 throw new IOException("Unprocessed capture is unavailable. Choose another source in Settings.");
