@@ -103,7 +103,7 @@ public class MainActivity extends Activity {
         boolean warning=recording&&(RecorderService.peak>-.5||RecorderService.detail.startsWith("Very low")); detail.setTextColor(warning?Ui.AMBER:Ui.MUTED);
         if(recording) detail.setText(RecorderService.detail.startsWith("Listening")?"Live · "+RecorderService.inputSource:RecorderService.detail);
         else if(saving) detail.setText(RecorderService.detail);
-        else if(active||current.equals("Recovery needed")||current.equals("Error")) detail.setText(RecorderService.detail); else detail.setText(readyMic);
+        else if(RecorderService.detail.startsWith("No audio captured")||active||current.equals("Recovery needed")||current.equals("Error")) detail.setText(RecorderService.detail); else detail.setText(readyMic);
         boolean showRetry = pendingDelivery && !active && !saving;
         retry.setVisibility(showRetry ? View.VISIBLE : View.GONE);
         retry.setText(DeliveryJobs.running.get() ? "Retrying…" : "Retry");

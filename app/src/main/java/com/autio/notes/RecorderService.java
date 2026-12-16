@@ -40,10 +40,17 @@ public class RecorderService extends Service {
         audio = getSystemService(AudioManager.class);
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("recording", "Audio notes", NotificationManager.IMPORTANCE_LOW));
-        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+    }
+
+    private long focusGeneration;
+
+    private AudioFocusRequest newFocusRequest() {
+        long generation = ++focusGeneration;
+        return new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener(change -> {
+                if (generation != focusGeneration) return;
                 if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                     Diagnostics.log(this, "Continuing capture during audio ducking");
                     return;
@@ -117,6 +124,7 @@ public class RecorderService extends Service {
             boolean requireBluetooth = CaptureProcessing.prefs(this).getBoolean("bluetooth_capture", false);
             bluetooth = BluetoothInput.open(this, audio, requireBluetooth);
             // Bluetooth setup changes communication mode. Request capture focus after that change.
+            focus = newFocusRequest();
             int focusResult = audio.requestAudioFocus(focus);
             Diagnostics.log(this, "Recorder focus request result=" + focusResult + ", mode=" + audio.getMode());
             if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
@@ -158,7 +166,7 @@ public class RecorderService extends Service {
             running = true; state = "Recording"; detail = "Listening • " + inputSource; silenceSince = SystemClock.elapsedRealtime();
             worker = new Thread(this::capture, "Autio-capture"); worker.start(); notifyState();
         } catch (Exception e) {
-            releaseRecorder(); audio.abandonAudioFocusRequest(focus);
+            releaseRecorder(); releaseFocus();
             throw new IOException(e.getMessage(), e);
         }
     }
@@ -170,6 +178,10 @@ public class RecorderService extends Service {
             while (running) {
                 int count = recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
                 if (!running) break;
+                if (audio.getMode() == AudioManager.MODE_IN_CALL) {
+                    pauseFromCapture("Paused for a call — tap Resume when ready");
+                    break;
+                }
                 if (count < 0) throw new IOException("Microphone read failed (" + count + ")");
                 AudioDeviceInfo routed = bluetooth == null ? null : recorder.getRoutedDevice();
                 if (bluetooth != null && !bluetooth.accepts(routed)) {
@@ -200,10 +212,7 @@ public class RecorderService extends Service {
                     if (!previous.equals(inputSource)) Diagnostics.log(this, "Actual recording input: " + inputSource); updateProcessingReport(); lastRouteCheck=now; }
                 if (db > -55) silenceSince = now;
                 detail = now - silenceSince > 5000 ? "Very low input — check microphone" : peak > -0.5 ? "Clipping — speak more softly" : "Listening • " + inputSource;
-                if (audio.getMode() == AudioManager.MODE_IN_CALL) {
-                    main.post(() -> pause("Paused for a call — tap Resume when ready")); break;
-                }
-                if (now - lastCheck > 2000) { if(getFilesDir().getUsableSpace()<16L*1024*1024) { main.post(()->pause("Storage nearly full — stop and save this note")); break; } synchronized(lock) { wave.checkpoint(); } lastCheck = now; }
+                if (now - lastCheck > 2000) { if(getFilesDir().getUsableSpace()<16L*1024*1024) { pauseFromCapture("Storage nearly full — stop and save this note"); break; } synchronized(lock) { wave.checkpoint(); } lastCheck = now; }
             }
         } catch (Exception e) {
             Thread failed=Thread.currentThread();
@@ -242,6 +251,21 @@ public class RecorderService extends Service {
             processingReport=processing.report(recorder,inputSource,nearFullScaleSamples,sessionSamples);
         }
     }
+    private void releaseFocus() {
+        focusGeneration++;
+        if (focus != null) {
+            audio.abandonAudioFocusRequest(focus);
+            focus = null;
+        }
+    }
+
+    private void pauseFromCapture(String reason) {
+        Thread source = Thread.currentThread();
+        main.post(() -> {
+            if (running && worker == source) pause(reason);
+        });
+    }
+
     private void pause(String reason) {
         Diagnostics.log(this, reason + "; capturedMs=" + recordedMs + "; input=" + inputSource);
         running = false;
@@ -251,7 +275,7 @@ public class RecorderService extends Service {
             if (worker.isAlive()) { detail = "Microphone is stopping — please wait"; return; }
             worker = null;
         }
-        releaseRecorder(); audio.abandonAudioFocusRequest(focus); db = -90; peak = -90;
+        releaseRecorder(); releaseFocus(); db = -90; peak = -90;
         if (hasNote && !saving) {
             state = "Paused"; detail = reason;
             try { synchronized(lock) { wave.checkpoint(); } } catch (IOException e) { detail = "Storage error: " + e.getMessage(); }
@@ -261,11 +285,15 @@ public class RecorderService extends Service {
     private void cancel() throws IOException {
         pause("Discarding note");
         if(worker!=null) throw new IOException("Microphone is still stopping. Try Cancel again.");
+        discardStaging("Recording discarded");
+    }
+
+    private void discardStaging(String outcome) throws IOException {
         File discardMarker=new File(pending.getPath()+".discard");
         try(FileOutputStream marker=new FileOutputStream(discardMarker)) { marker.getFD().sync(); }
         saving=true; state="Discarding"; detail="Discarding your note..."; notifyState();
         new Thread(()->{
-            String result="Recording discarded";
+            String result=outcome;
             try {
                 synchronized(lock) {
                     try { if(wave!=null) wave.close(); } catch(IOException ignored) {} finally { wave=null; }
@@ -288,6 +316,11 @@ public class RecorderService extends Service {
     private void finish() throws IOException {
         pause("Saving note");
         if (worker != null) throw new IOException("Microphone is still stopping. Try Stop again.");
+        if (wave.samples == 0) {
+            Diagnostics.log(this, "Stop with no captured samples");
+            discardStaging("No audio captured — no note saved");
+            return;
+        }
         saving = true; state = "Saving"; detail = "Finalizing your note…"; notifyState();
         new Thread(() -> {
             boolean finalized=false;

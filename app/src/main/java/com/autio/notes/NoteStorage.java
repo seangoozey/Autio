@@ -69,6 +69,12 @@ final class NoteStorage {
         }
         IOException failure=null;
         for(File file:notes(ctx)) if(file.getName().endsWith(".aac")) {
+            String stem = file.getName().substring(0, file.getName().length() - 4);
+            if (file.length() == 0 && !new File(file.getParentFile(), stem + ".m4a.pending").exists()
+                    && !new File(file.getParentFile(), stem + ".m4a").exists()) {
+                if (!file.delete()) failure = new IOException("Empty staging cleanup pending");
+                continue;
+            }
             try { File result=AacRecording.finalizeNote(file); if(result.exists()) file.delete(); }
             catch(IOException e) { failure=e; }
         }

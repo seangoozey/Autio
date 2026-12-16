@@ -111,7 +111,10 @@ final class AacRecording implements Closeable {
         // Normal recording already muxes during capture. Only recovery needs packet repackaging.
         if(pending.exists()) {
             MediaExtractor check=new MediaExtractor(); boolean valid=false;
-            try { check.setDataSource(pending.getAbsolutePath()); valid=check.getTrackCount()==1; }
+            try { check.setDataSource(pending.getAbsolutePath()); if (check.getTrackCount() == 1) {
+                    check.selectTrack(0);
+                    valid = check.readSampleData(ByteBuffer.allocate(65536), 0) > 0;
+                } }
             catch(Exception ignored) {} finally { check.release(); }
             if(valid) {
                 if(!pending.renameTo(result)) throw new IOException("Could not finalize compressed note");
