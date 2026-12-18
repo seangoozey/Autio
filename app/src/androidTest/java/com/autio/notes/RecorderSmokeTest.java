@@ -6,7 +6,7 @@ import android.media.*;
 import android.os.*;
 import java.io.*;
 
-/** Device integration check: real capture, pause gap, focus loss, resume and WAV commit. */
+/** Device integration check: real capture, pause gap, focus loss, resume and AAC commit. */
 public class RecorderSmokeTest extends Instrumentation {
     private boolean longAudio;
     private boolean media;
@@ -57,11 +57,22 @@ public class RecorderSmokeTest extends Instrumentation {
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
                 .setOnAudioFocusChangeListener(change -> {}, new Handler(Looper.getMainLooper())).build();
             require(manager.requestAudioFocus(interrupt) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED, "Could not simulate focus interruption");
-            await("Paused");
+            try {
+                long before = RecorderService.recordedMs;
+                SystemClock.sleep(700);
+                require("Recording".equals(RecorderService.state) && RecorderService.recordedMs > before,
+                    "Playback focus loss interrupted capture");
+            } finally {
+                manager.abandonAudioFocusRequest(interrupt);
+            }
+            require(RecorderService.callMode(AudioManager.MODE_RINGTONE)
+                && RecorderService.callMode(AudioManager.MODE_IN_CALL)
+                && !RecorderService.callMode(AudioManager.MODE_IN_COMMUNICATION), "Incorrect call detection");
+            command("PAUSE"); await("Paused");
             long interrupted = RecorderService.recordedMs;
-            manager.abandonAudioFocusRequest(interrupt); SystemClock.sleep(600);
-            require(RecorderService.state.equals("Paused"), "Unexpected automatic resume");
-            require(RecorderService.recordedMs == interrupted, "Interruption appended audio");
+            SystemClock.sleep(600);
+            require(RecorderService.state.equals("Paused") && RecorderService.recordedMs == interrupted,
+                "Paused capture advanced");
             command("RESUME"); await("Recording"); SystemClock.sleep(700);
             command("PAUSE"); await("Paused");
             long expected = RecorderService.recordedMs;
@@ -93,7 +104,7 @@ public class RecorderSmokeTest extends Instrumentation {
                 File[] pending=ctx.getFilesDir().listFiles((dir,name)->name.endsWith(".pending"));
                 require(pending!=null&&pending.length==0,"Cancel retained recoverable staging");
             }
-            result.putString("stream", "PASS: capture, paused gap, focus interruption, manual resume, stop while paused, AAC format/duration/size, compressed staging cleanup, delivery copy, cancel during recording and while paused.\n");
+            result.putString("stream", "PASS: capture, paused gap, playback focus loss tolerated, manual resume, stop while paused, AAC format/duration/size, compressed staging cleanup, delivery copy, cancel during recording and while paused.\n");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable e) {
             result.putString("stream", "FAIL: " + e + "\n"); finish(Activity.RESULT_CANCELED, result);

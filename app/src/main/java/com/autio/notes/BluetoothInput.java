@@ -11,6 +11,21 @@ final class BluetoothInput {
     private final AudioManager audio;
     private final AudioDeviceInfo selected;
     boolean verified;
+    private AudioManager.OnCommunicationDeviceChangedListener listener;
+
+    @android.annotation.TargetApi(31)
+    void observe(java.util.function.Consumer<Boolean> onRoute) {
+        listener = device -> {
+            if (listener != null) onRoute.accept(matches(device));
+        };
+        audio.addOnCommunicationDeviceChangedListener(context.getMainExecutor(), listener);
+        // Already selected routes need not emit a change.
+        onRoute.accept(matches(audio.getCommunicationDevice()));
+    }
+
+    private boolean matches(AudioDeviceInfo device) {
+        return device != null && device.getId() == selected.getId();
+    }
 
     private BluetoothInput(Context context, AudioManager audio, AudioDeviceInfo selected) {
         this.context = context;
@@ -67,8 +82,8 @@ final class BluetoothInput {
 
     boolean accepts(AudioDeviceInfo actual) {
         if (Build.VERSION.SDK_INT < 31) return false;
-        AudioDeviceInfo active = audio.getCommunicationDevice();
-        if (active == null || active.getId() != selected.getId() || actual == null
+
+        if (actual == null
                 || actual.getType() != selected.getType()) return false;
         if (!selected.getAddress().isEmpty() && !actual.getAddress().isEmpty()
                 && !selected.getAddress().equals(actual.getAddress())) return false;
@@ -80,6 +95,10 @@ final class BluetoothInput {
     void close() {
         if (Build.VERSION.SDK_INT < 31) return;
         try {
+            if (listener != null) {
+                audio.removeOnCommunicationDeviceChangedListener(listener);
+                listener = null;
+            }
             audio.clearCommunicationDevice();
         } catch (RuntimeException e) {
             Diagnostics.error(context, "Release Bluetooth route", e);

@@ -11,8 +11,8 @@ android {
         applicationId = "com.autio.notes"
         minSdk = 29
         targetSdk = 37
-        versionCode = 18
-        versionName = "0.18-hands-free-focus"
+        versionCode = 19
+        versionName = "0.19-route-callbacks"
         testInstrumentationRunner = "com.autio.notes.RecorderSmokeTest"
     }
     compileOptions {

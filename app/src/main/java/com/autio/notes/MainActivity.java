@@ -59,7 +59,7 @@ public class MainActivity extends Activity {
         root.addView(statusRow); Ui.gap(root,16);
         primary=Ui.button(this,"Record a note","record",Ui.BG,Ui.MINT,0); primary.setTextSize(20); root.addView(primary,new LinearLayout.LayoutParams(-1,d(80)));
         primary.setOnClickListener(v->{
-            if(RecorderService.state.equals("Recording")) { send("PAUSE"); return; }
+            if(RecorderService.canPause()) { send("PAUSE"); return; }
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED) { requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1); return; }
             send(RecorderService.hasNote?"RESUME":"START");
         });
@@ -96,7 +96,7 @@ public class MainActivity extends Activity {
             nextStatusRefresh = now + 1000;
         }
         String current=RecorderService.state;
-        boolean recording=current.equals("Recording"),active=RecorderService.hasNote,saving=RecorderService.saving;
+        boolean recording=RecorderService.canPause(),active=RecorderService.hasNote,saving=RecorderService.saving;
         duration.setText(Ui.time(RecorderService.recordedMs)); meter.update(RecorderService.db,RecorderService.peak,recording);
         level.setText(recording?String.format(Locale.US,"%.0f dBFS",RecorderService.db):"— dBFS"); peak.setText(recording?String.format(Locale.US,"Peak %.0f",RecorderService.peak):"Peak —");
         cancel.setVisibility(active&&!saving?View.VISIBLE:View.GONE);
@@ -111,13 +111,13 @@ public class MainActivity extends Activity {
         String key=current+active+saving+showRetry;
         if(!key.equals(renderedState)) {
             renderedState=key; int accent=recording?Ui.RED:active?Ui.AMBER:Ui.MINT;
-            state.setText(saving?("Discarding".equals(current)?"DISCARDING NOTE":"SAVING NOTE"):recording?"●  RECORDING":active?"Ⅱ  PAUSED":current.equals("Saved")?"NOTE SAVED":current.equals("Recovery needed")?"RECOVERY NEEDED":"READY TO RECORD");
+            state.setText(current.equals("Connecting")?"CONNECTING":saving?("Discarding".equals(current)?"DISCARDING NOTE":"SAVING NOTE"):recording?"●  RECORDING":active?"Ⅱ  PAUSED":current.equals("Saved")?"NOTE SAVED":current.equals("Recovery needed")?"RECOVERY NEEDED":"READY TO RECORD");
             state.setTextColor(accent); state.setBackground(Ui.shape(this,(accent&0xffffff)|0x18000000,24,0));
             primary.setText(saving?("Discarding".equals(current)?"Discarding…":"Saving…"):recording?"Pause recording":active?"Resume recording":"Record a note"); primary.setContentDescription(primary.getText());
             primary.setTextColor(recording?Ui.TEXT:Ui.BG);
             primary.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x22ffffff),Ui.shape(this,recording?Ui.SURFACE:Ui.MINT,20,recording?Ui.LINE:0),null));
             Ui.icon(primary,recording?"pause":active?"play":"record",recording?Ui.TEXT:Ui.BG); Ui.enabled(primary,!saving); Ui.enabled(stop,active&&!saving);
-            guidance.setText(saving?RecorderService.detail:recording?"Recording your note. Pause whenever you need.":active?"Your note is still open. Resume or save it.":showRetry?"Saved on phone · delivery pending":current.equals("Saved")?"Saved to your library. Record starts a new note.":"Tap Record to start a new note.");
+            guidance.setText(current.equals("Connecting")?"Wait for the hands-free microphone.":saving?RecorderService.detail:recording?"Recording your note. Pause whenever you need.":active?"Your note is still open. Resume or save it.":showRetry?"Saved on phone · delivery pending":current.equals("Saved")?"Saved to your library. Record starts a new note.":"Tap Record to start a new note.");
             state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         }
     }

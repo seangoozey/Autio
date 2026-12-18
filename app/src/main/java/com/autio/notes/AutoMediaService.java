@@ -186,7 +186,7 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
             startingRecord=false; needsArming=true;
             error="Android requires phone setup. Enable recording under Autio → Settings → Android Auto controls, then tap Record again.";
         }
-        boolean note=RecorderService.hasNote,saving=RecorderService.saving,recording=note&&"Recording".equals(RecorderService.state);
+        boolean note=RecorderService.hasNote,saving=RecorderService.saving,recording=note&&RecorderService.canPause();
         long position=note||saving?RecorderService.recordedMs:prepared&&player!=null?player.getCurrentPosition():0;
         boolean playing=prepared&&player!=null&&player.isPlaying();
         String readyMic = !note && !saving && !prepared ? BluetoothInput.readyStatus(this) : "";
@@ -219,11 +219,12 @@ public class AutoMediaService extends MediaBrowserServiceCompat {
             session.setPlaybackState(state.build());
             MediaMetadataCompat.Builder metadata=new MediaMetadataCompat.Builder().putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART,artwork);
             if(note||saving) {
-                String description=saving?"Saving note":recording?RecorderService.inputSource+" | "+meterText():RecorderService.detail;
+                boolean connecting = "Connecting".equals(RecorderService.state);
+                String description=connecting?"Connecting hands-free":saving?"Saving note":recording?RecorderService.inputSource+" | "+meterText():RecorderService.detail;
                 metadata.putString(MediaMetadataCompat.METADATA_KEY_MEDIA_ID,"active-note")
                     .putLong(MediaMetadataCompat.METADATA_KEY_DURATION,-1)
-                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE,saving?"Saving audio note":recording?"Recording audio note":"Audio note paused")
-                    .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,saving?"Saving audio note":recording?"Recording audio note":"Audio note paused")
+                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE,connecting?"Connecting":saving?"Saving audio note":recording?"Recording audio note":"Audio note paused")
+                    .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE,connecting?"Connecting":saving?"Saving audio note":recording?"Recording audio note":"Audio note paused")
                     .putString(MediaMetadataCompat.METADATA_KEY_ARTIST,description).putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE,description)
                     .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_DESCRIPTION,RecorderService.inputSource);
             } else {

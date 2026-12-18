@@ -110,8 +110,8 @@ public class RecorderCarService extends CarAppService {
             if(session.controller==null&&session.connectionError==null)
                 return new PaneTemplate.Builder(new Pane.Builder().setLoading(true).build()).setHeader(header()).build();
             boolean note=RecorderService.hasNote, saving=RecorderService.saving;
-            boolean recording=note&&"Recording".equals(RecorderService.state);
-            String title=saving?("Discarding".equals(RecorderService.state)?"Discarding note…":"Saving note…"):note?(recording?"Recording":"Paused"):"Ready to record";
+            boolean recording=note&&RecorderService.canPause();
+            String title=saving?("Discarding".equals(RecorderService.state)?"Discarding note…":"Saving note…"):note?RecorderService.state:"Ready to record";
             String detail=session.connectionError;
             if(detail==null&&session.controller!=null&&session.controller.getPlaybackState()!=null
                 &&session.controller.getPlaybackState().getErrorMessage()!=null)
@@ -124,7 +124,7 @@ public class RecorderCarService extends CarAppService {
             if(!saving&&session.controller!=null) {
                 pane.addAction(new Action.Builder().setTitle(!note?"Record":recording?"Pause":"Resume").setIcon(icon(getCarContext(),!note?R.drawable.ic_record:recording?R.drawable.ic_pause:R.drawable.ic_resume))
                     .setFlags(Action.FLAG_PRIMARY).setBackgroundColor(!note?CarColor.RED:CarColor.BLUE)
-                    .setOnClickListener(()->command(!RecorderService.hasNote?AutoMediaService.RECORD:"Recording".equals(RecorderService.state)?AutoMediaService.PAUSE:AutoMediaService.RESUME)).build());
+                    .setOnClickListener(()->command(!RecorderService.hasNote?AutoMediaService.RECORD:RecorderService.canPause()?AutoMediaService.PAUSE:AutoMediaService.RESUME)).build());
                 if(note) pane.addAction(new Action.Builder().setTitle("Finish note…").setIcon(icon(getCarContext(),R.drawable.ic_stop)).setOnClickListener(()->getScreenManager().push(new FinishScreen(session))).build());
             }
             return new PaneTemplate.Builder(pane.build()).setHeader(header()).build();
