@@ -44,6 +44,14 @@ public class RecorderService extends Service {
 
     private long focusGeneration;
 
+    private boolean requestCaptureFocus() {
+        focus = newFocusRequest();
+        int result = audio.requestAudioFocus(focus);
+        Diagnostics.log(this, "Recorder focus request result=" + result + ", mode=" + audio.getMode()
+            + ", verifiedHandsFree=" + (bluetooth != null && bluetooth.verified));
+        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    }
+
     private AudioFocusRequest newFocusRequest() {
         long generation = ++focusGeneration;
         return new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -123,12 +131,9 @@ public class RecorderService extends Service {
         try {
             boolean requireBluetooth = CaptureProcessing.prefs(this).getBoolean("bluetooth_capture", false);
             bluetooth = BluetoothInput.open(this, audio, requireBluetooth);
-            // Bluetooth setup changes communication mode. Request capture focus after that change.
-            focus = newFocusRequest();
-            int focusResult = audio.requestAudioFocus(focus);
-            Diagnostics.log(this, "Recorder focus request result=" + focusResult + ", mode=" + audio.getMode());
-            if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                releaseRecorder();
+            // The hands-free route switches asynchronously, even after setCommunicationDevice succeeds.
+            if (bluetooth == null && !requestCaptureFocus()) {
+                releaseRecorder(); releaseFocus();
                 state = "Paused";
                 detail = "Audio is busy — tap Resume when ready";
                 notifyState();
@@ -174,6 +179,9 @@ public class RecorderService extends Service {
         short[] samples = new short[2048];
         long lastCheck = SystemClock.elapsedRealtime();
         long lastRouteCheck = 0;
+        Thread attempt = Thread.currentThread();
+        var focusReady = new java.util.concurrent.atomic.AtomicBoolean(bluetooth == null);
+        boolean focusPosted = false;
         try {
             while (running) {
                 int count = recorder.read(samples, 0, samples.length, AudioRecord.READ_BLOCKING);
@@ -192,6 +200,28 @@ public class RecorderService extends Service {
                     continue;
                 }
                 if (count == 0) continue;
+                // Drain setup audio. Only the current attempt may acquire focus or commit samples.
+                if (!focusReady.get()) {
+                    if (!focusPosted) {
+                        focusPosted = true;
+                        main.post(() -> {
+                            if (!running || worker != attempt) return;
+                            try {
+                                if (audio.getMode() == AudioManager.MODE_IN_CALL) {
+                                    pause("Paused for a call — tap Resume when ready");
+                                } else if (requestCaptureFocus()) {
+                                    focusReady.set(true);
+                                } else {
+                                    pause("Audio is busy — tap Resume when ready");
+                                }
+                            } catch (RuntimeException e) {
+                                Diagnostics.error(this, "Hands-free audio focus", e);
+                                pause("Audio focus unavailable — tap Resume when ready");
+                            }
+                        });
+                    }
+                    continue;
+                }
                 synchronized (lock) {
                     if (!running) break;
                     wave.write(samples, count);
